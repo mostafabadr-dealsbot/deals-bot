@@ -23,7 +23,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python -m playwright install --with-deps chromium
       - name: Restore price history
         uses: actions/cache/restore@v4
         with:
@@ -34,9 +33,9 @@ jobs:
         env:
           DEALS_BOT_TOKEN: ${{ secrets.DEALS_BOT_TOKEN }}
           DEALS_BOT_CHAT_ID: ${{ secrets.DEALS_BOT_CHAT_ID }}
-          DEALS_BOT_BROWSER: "1"
+          DEALS_BOT_MODE: "direct"
           DEALS_BOT_NOTIFY_START: ${{ github.event.inputs.notify_start }}
-        run: xvfb-run -a python deals_bot.py --once
+        run: python deals_bot.py --once
       - name: Save price history
         if: always()
         uses: actions/cache/save@v4
