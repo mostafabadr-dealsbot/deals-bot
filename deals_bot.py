@@ -56,14 +56,18 @@ MERCHANT_NAMES = {"noon": "نون", "amazon": "أمازون", "jumia": "جومي
 
 
 def load_config():
-    if not os.path.exists(CONFIG_PATH):
+    if not os.path.exists(CONFIG_PATH) and os.environ.get("DEALS_BOT_TOKEN"):
+        # تشغيل على سيرفر: كل الإعدادات من متغيرات البيئة
+        cfg = {}
+    elif not os.path.exists(CONFIG_PATH):
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump(DEFAULT_CONFIG, f, ensure_ascii=False, indent=2)
         print(f"اتعمل ملف إعدادات جديد: {CONFIG_PATH}")
         print("حط فيه telegram_bot_token وشغّل تاني.")
         sys.exit(0)
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        cfg = json.load(f)
+    else:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
     merged = dict(DEFAULT_CONFIG)
     merged.update(cfg)
     # متغيرات البيئة بتغلّب على الملف — أأمن لو مش عايز التوكن مكتوب في ملف
@@ -414,7 +418,10 @@ def main():
                 chat_id=cfg["telegram_chat_id"],
                 text="✅ بوت العروض اتنقل لسيرفر سحابي (GitHub Actions) وبيشتغل لوحده، من غير اللاب.",
             )
-        check_once(cfg, conn)
+        found, _alerted = check_once(cfg, conn)
+        if found == 0:
+            print("مفيش ولا منتج اتسحب، الفحصة فشلت.")
+            sys.exit(2)
         return
 
     # تأكيد إن كل حاجة شغالة
