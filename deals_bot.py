@@ -238,6 +238,118 @@ def parse_cards(html):
     return deals
 
 
+# ---------------- مصادر مباشرة: نون وأمازون مصر (من غير كان بكام) ----------------
+
+QUERIES = [
+    "mobile phone", "laptop", "headphones", "smart tv", "perfume", "sneakers",
+    "watch", "refrigerator", "washing machine", "air fryer", "tablet",
+    "camera", "vacuum cleaner", "bag", "toys", "skin care", "furniture",
+    "kitchen appliances", "smart watch", "speaker", "monitor", "printer",
+]
+MAX_ALERTS_PER_RUN = 10
+
+
+def _http_get(url):
+    from curl_cffi import requests as creq
+
+    for attempt in range(3):
+        try:
+            r = creq.get(url, impersonate="chrome", timeout=30)
+            if r.status_code == 200:
+                return r.text
+            print(f"رد {r.status_code} من {url[:70]}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"مشكلة شبكة ({type(exc).__name__}) مع {url[:70]}")
+        time.sleep(3 * (attempt + 1))
+    return None
+
+
+NOON_HIT = re.compile(
+    r'sku:"(?P<sku>[A-Z0-9]+)",sku_config:"[^"]*",brand:"[^"]*",name:"(?P<name>(?:[^"\\]|\\.)*)"'
+    r'.*?price:(?P<price>[\d.]+),sale_price:(?P<sale>[\d.]+|null),url:"(?P<url>[^"]+)"',
+    re.S,
+)
+
+
+def parse_noon(html):
+    deals = []
+    # كل منتج بيبدأ بـ offer_code
+    chunks = html.split('offer_code:"')[1:]
+    for ch in chunks:
+        m = NOON_HIT.search(ch[:6000])
+        if not m or m.group("sale") == "null":
+            continue
+        price, sale = float(m.group("price")), float(m.group("sale"))
+        if price <= 0 or sale <= 0 or sale >= price:
+            continue
+        name = m.group("name")
+        if "\\" in name:
+            try:
+                name = json.loads('"' + name + '"')
+            except ValueError:
+                pass
+        deals.append(
+            {
+                "url": f"https://www.noon.com/egypt-en/{m.group('url')}/{m.group('sku')}/p/",
+                "title": name,
+                "merchant": "noon",
+                "price": sale,
+                "old_price": price,
+                "discount_pct": round((1 - sale / price) * 100),
+            }
+        )
+    return deals
+
+
+def parse_amazon(html):
+    soup = BeautifulSoup(html, "html.parser")
+    deals = []
+    for it in soup.select('div[data-component-type="s-search-result"]'):
+        asin = it.get("data-asin")
+        t = it.select_one("h2")
+        p = it.select_one("span.a-price:not(.a-text-price) span.a-offscreen")
+        o = it.select_one("span.a-price.a-text-price span.a-offscreen")
+        if not (asin and t and p and o):
+            continue
+        price, old = parse_price(p.get_text()), parse_price(o.get_text())
+        if not price or not old or price >= old:
+            continue
+        deals.append(
+            {
+                "url": f"https://www.amazon.eg/dp/{asin}",
+                "title": t.get_text(strip=True),
+                "merchant": "amazon",
+                "price": price,
+                "old_price": old,
+                "discount_pct": round((1 - price / old) * 100),
+            }
+        )
+    return deals
+
+
+def iter_deal_batches(cfg):
+    if os.environ.get("DEALS_BOT_MODE") != "direct":
+        for source in cfg["sources"]:
+            html = fetch_html(source, cfg)
+            if html:
+                yield parse_cards(html)
+        return
+    from urllib.parse import quote_plus
+
+    for q in QUERIES:
+        for site, parser, url in (
+            ("noon", parse_noon, f"https://www.noon.com/egypt-en/search/?q={quote_plus(q)}&sort%5Bby%5D=popularity&sort%5Bdir%5D=desc"),
+            ("amazon", parse_amazon, f"https://www.amazon.eg/s?k={quote_plus(q)}"),
+        ):
+            html = _http_get(url)
+            if html:
+                batch = parser(html)
+                print(f"  {site} / {q}: {len(batch)} منتج بخصم")
+                yield batch
+            time.sleep(1)
+
+
+
 # ---------------- تيليجرام ----------------
 
 
@@ -316,11 +428,7 @@ def check_once(cfg, conn, verbose=True):
     now = datetime.now(timezone.utc).isoformat()
     found = 0
     alerted = 0
-    for source in cfg["sources"]:
-        html = fetch_html(source, cfg)
-        if not html:
-            continue
-        deals = parse_cards(html)
+    for deals in iter_deal_batches(cfg):
         found += len(deals)
         for deal in deals:
             row = conn.execute(
@@ -359,6 +467,7 @@ def check_once(cfg, conn, verbose=True):
             already = row[1] if row else None
             should_alert = (
                 effective_pct >= cfg["min_discount"]
+                and alerted < MAX_ALERTS_PER_RUN
                 and deal["price"] > 0
                 and (already is None or deal["price"] < already * 0.95)
             )
