@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -35,7 +35,7 @@ jobs:
           DEALS_BOT_CHAT_ID: ${{ secrets.DEALS_BOT_CHAT_ID }}
           DEALS_BOT_MODE: "direct"
           DEALS_BOT_NOTIFY_START: ${{ github.event.inputs.notify_start }}
-        run: python deals_bot.py --once
+        run: python -u deals_bot.py --once
       - name: Save price history
         if: always()
         uses: actions/cache/save@v4
